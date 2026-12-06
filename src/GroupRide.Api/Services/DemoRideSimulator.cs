@@ -18,16 +18,19 @@ public sealed class DemoRideSimulator
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IHubContext<RideHub> _hub;
+    private readonly CohesionBroadcastHelper _cohesionHelper;
     private readonly ILogger<DemoRideSimulator> _logger;
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _running = new();
 
     public DemoRideSimulator(
         IServiceScopeFactory scopeFactory,
         IHubContext<RideHub> hub,
+        CohesionBroadcastHelper cohesionHelper,
         ILogger<DemoRideSimulator> logger)
     {
         _scopeFactory = scopeFactory;
         _hub = hub;
+        _cohesionHelper = cohesionHelper;
         _logger = logger;
     }
 
@@ -124,8 +127,14 @@ public sealed class DemoRideSimulator
 
                 for (var i = 0; i < ordered.Count; i++)
                 {
-                    // Stagger pack: leader ahead, sweep behind.
-                    var offset = Math.Clamp(progress - i * 0.03, 0, 1);
+                    // Exercise Green -> Yellow -> Red split -> Green regroup on the trailing rider
+                    double extraLag = 0;
+                    if (i == ordered.Count - 1)
+                    {
+                        if (step is >= 9 and <= 12) extraLag = 0.04;
+                        else if (step is >= 13 and <= 18) extraLag = 0.08;
+                    }
+                    var offset = Math.Clamp(progress - i * 0.02 - extraLag, 0, 1);
                     var point = PointAt(path, offset);
                     var member = ordered[i];
                     member.LastLat = point.Lat;
@@ -135,6 +144,7 @@ public sealed class DemoRideSimulator
                     member.LastLocationAt = ts;
                     member.Status = RiderStatus.Riding;
                     member.DistanceSinceStartKm = offset * ApproximateKm(path);
+                    member.MovingTimeSeconds += 1.2;
                     member.Attended = true;
 
                     var ping = new LocationPingRecord(
@@ -155,6 +165,7 @@ public sealed class DemoRideSimulator
 
                 await db.SaveChangesAsync(cts.Token);
                 await BroadcastLocationsAsync(rideId, db);
+                await _cohesionHelper.EvaluateAndBroadcastAsync(db, ride, persistDb: true, cts.Token);
 
                 await Task.Delay(TimeSpan.FromMilliseconds(1200), cts.Token);
             }
@@ -318,7 +329,8 @@ public sealed class DemoRideSimulator
 
         var path = new List<LatLngPoint> { new(ride.MeetLat, ride.MeetLng) };
         path.AddRange(ride.Stops.OrderBy(s => s.SortOrder).Select(s => new LatLngPoint(s.Lat, s.Lng)));
-        path.Add(new LatLngPoint(ride.DestinationLat, ride.DestinationLng));
+        if (ride.DestinationLat is double dLat && ride.DestinationLng is double dLng)
+            path.Add(new LatLngPoint(dLat, dLng));
         return path;
     }
 

@@ -121,6 +121,10 @@ class RideMember {
   final double? lastLat;
   final double? lastLng;
   final DateTime? lastLocationAt;
+  final double distanceSinceStartKm;
+  final double movingTimeSeconds;
+  final bool isPaused;
+  final DateTime? leftAt;
 
   RideMember({
     required this.userId,
@@ -131,6 +135,10 @@ class RideMember {
     this.lastLat,
     this.lastLng,
     this.lastLocationAt,
+    this.distanceSinceStartKm = 0,
+    this.movingTimeSeconds = 0,
+    this.isPaused = false,
+    this.leftAt,
   });
 
   factory RideMember.fromJson(Map<String, dynamic> j) => RideMember(
@@ -144,6 +152,12 @@ class RideMember {
         lastLocationAt: j['lastLocationAt'] != null
             ? DateTime.tryParse(j['lastLocationAt'] as String)
             : null,
+        distanceSinceStartKm: (j['distanceSinceStartKm'] as num?)?.toDouble() ?? 0,
+        movingTimeSeconds: (j['movingTimeSeconds'] as num?)?.toDouble() ?? 0,
+        isPaused: j['isPaused'] as bool? ?? false,
+        leftAt: j['leftAt'] != null
+            ? DateTime.tryParse(j['leftAt'] as String)
+            : null,
       );
 }
 
@@ -155,12 +169,18 @@ class Ride {
   final String meetPointName;
   final double meetLat;
   final double meetLng;
-  final String destinationName;
-  final double destinationLat;
-  final double destinationLng;
+  final String? destinationName;
+  final double? destinationLat;
+  final double? destinationLng;
   final String? routePolyline;
+  final double? totalRouteDistanceKm;
+  final double warningThresholdMeters;
   final double splitThresholdMeters;
   final int splitDurationSeconds;
+  final double offRouteThresholdMeters;
+  final int offRouteDurationSeconds;
+  final int staleThresholdSeconds;
+  final int offlineThresholdSeconds;
   final int pingIntervalSeconds;
   final DateTime? startedAt;
   final DateTime? completedAt;
@@ -176,12 +196,18 @@ class Ride {
     required this.meetPointName,
     required this.meetLat,
     required this.meetLng,
-    required this.destinationName,
-    required this.destinationLat,
-    required this.destinationLng,
+    this.destinationName,
+    this.destinationLat,
+    this.destinationLng,
     this.routePolyline,
+    this.totalRouteDistanceKm,
+    this.warningThresholdMeters = 250,
     required this.splitThresholdMeters,
     required this.splitDurationSeconds,
+    this.offRouteThresholdMeters = 150,
+    this.offRouteDurationSeconds = 30,
+    this.staleThresholdSeconds = 30,
+    this.offlineThresholdSeconds = 60,
     required this.pingIntervalSeconds,
     this.startedAt,
     this.completedAt,
@@ -198,12 +224,21 @@ class Ride {
         meetPointName: j['meetPointName'] as String,
         meetLat: (j['meetLat'] as num).toDouble(),
         meetLng: (j['meetLng'] as num).toDouble(),
-        destinationName: j['destinationName'] as String,
-        destinationLat: (j['destinationLat'] as num).toDouble(),
-        destinationLng: (j['destinationLng'] as num).toDouble(),
+        destinationName: j['destinationName'] as String?,
+        destinationLat: (j['destinationLat'] as num?)?.toDouble(),
+        destinationLng: (j['destinationLng'] as num?)?.toDouble(),
         routePolyline: j['routePolyline'] as String?,
+        totalRouteDistanceKm: (j['totalRouteDistanceKm'] as num?)?.toDouble(),
+        warningThresholdMeters:
+            (j['warningThresholdMeters'] as num?)?.toDouble() ?? 250,
         splitThresholdMeters: (j['splitThresholdMeters'] as num).toDouble(),
         splitDurationSeconds: j['splitDurationSeconds'] as int,
+        offRouteThresholdMeters:
+            (j['offRouteThresholdMeters'] as num?)?.toDouble() ?? 150,
+        offRouteDurationSeconds:
+            j['offRouteDurationSeconds'] as int? ?? 30,
+        staleThresholdSeconds: j['staleThresholdSeconds'] as int? ?? 30,
+        offlineThresholdSeconds: j['offlineThresholdSeconds'] as int? ?? 60,
         pingIntervalSeconds: j['pingIntervalSeconds'] as int,
         startedAt: j['startedAt'] != null
             ? DateTime.tryParse(j['startedAt'] as String)
@@ -453,4 +488,176 @@ class RejoinTarget {
         durationSeconds: (j['durationSeconds'] as num).toDouble(),
         polyline: j['polyline'] as String?,
       );
+}
+
+class GeoPointModel {
+  final double lat;
+  final double lng;
+
+  GeoPointModel({required this.lat, required this.lng});
+
+  factory GeoPointModel.fromJson(Map<String, dynamic> j) => GeoPointModel(
+        lat: (j['lat'] as num).toDouble(),
+        lng: (j['lng'] as num).toDouble(),
+      );
+}
+
+class RiderCohesionStatus {
+  final String userId;
+  final String displayName;
+  final String role;
+  final String status;
+  final double lat;
+  final double lng;
+  final double? alongRouteMeters;
+  final double? lateralOffRouteMeters;
+  final String freshness;
+  final int secondsSinceLastContact;
+  final bool isOffRoute;
+  final bool isSeparated;
+  final String? separationReason;
+  final double distanceCompletedKm;
+  final double movingTimeSeconds;
+
+  RiderCohesionStatus({
+    required this.userId,
+    required this.displayName,
+    required this.role,
+    required this.status,
+    required this.lat,
+    required this.lng,
+    this.alongRouteMeters,
+    this.lateralOffRouteMeters,
+    required this.freshness,
+    required this.secondsSinceLastContact,
+    required this.isOffRoute,
+    required this.isSeparated,
+    this.separationReason,
+    required this.distanceCompletedKm,
+    required this.movingTimeSeconds,
+  });
+
+  bool get isOffline => freshness.toLowerCase() == 'offline';
+  bool get isStale => freshness.toLowerCase() == 'stale';
+  bool get isPaused => status.toLowerCase() == 'paused';
+  bool get isEmergency => status.toLowerCase() == 'emergency';
+
+  factory RiderCohesionStatus.fromJson(Map<String, dynamic> j) =>
+      RiderCohesionStatus(
+        userId: j['userId'].toString(),
+        displayName: j['displayName'] as String? ?? 'Rider',
+        role: j['role'] as String? ?? 'Rider',
+        status: j['status'] as String? ?? 'Riding',
+        lat: (j['lat'] as num).toDouble(),
+        lng: (j['lng'] as num).toDouble(),
+        alongRouteMeters: (j['alongRouteMeters'] as num?)?.toDouble(),
+        lateralOffRouteMeters: (j['lateralOffRouteMeters'] as num?)?.toDouble(),
+        freshness: j['freshness'] as String? ?? 'Live',
+        secondsSinceLastContact: j['secondsSinceLastContact'] as int? ?? 0,
+        isOffRoute: j['isOffRoute'] as bool? ?? false,
+        isSeparated: j['isSeparated'] as bool? ?? false,
+        separationReason: j['separationReason'] as String?,
+        distanceCompletedKm:
+            (j['distanceCompletedKm'] as num?)?.toDouble() ?? 0,
+        movingTimeSeconds: (j['movingTimeSeconds'] as num?)?.toDouble() ?? 0,
+      );
+}
+
+class PackCohesionSnapshot {
+  final String rideId;
+  final String level;
+  final double? packStartMeters;
+  final double? packEndMeters;
+  final double packSpreadMeters;
+  final List<GeoPointModel> packSpanPolyline;
+  final String summary;
+  final DateTime evaluatedAt;
+  final List<RiderCohesionStatus> riders;
+
+  PackCohesionSnapshot({
+    required this.rideId,
+    required this.level,
+    this.packStartMeters,
+    this.packEndMeters,
+    required this.packSpreadMeters,
+    required this.packSpanPolyline,
+    required this.summary,
+    required this.evaluatedAt,
+    required this.riders,
+  });
+
+  factory PackCohesionSnapshot.fromJson(Map<String, dynamic> j) =>
+      PackCohesionSnapshot(
+        rideId: j['rideId']?.toString() ?? '',
+        level: j['level'] as String? ?? 'Waiting',
+        packStartMeters: (j['packStartMeters'] as num?)?.toDouble(),
+        packEndMeters: (j['packEndMeters'] as num?)?.toDouble(),
+        packSpreadMeters: (j['packSpreadMeters'] as num?)?.toDouble() ?? 0,
+        packSpanPolyline: (j['packSpanPolyline'] as List? ?? [])
+            .map((e) => GeoPointModel.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        summary: j['summary'] as String? ?? '',
+        evaluatedAt: DateTime.tryParse(j['evaluatedAt']?.toString() ?? '') ??
+            DateTime.now().toUtc(),
+        riders: (j['riders'] as List? ?? [])
+            .map((e) =>
+                RiderCohesionStatus.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+      );
+}
+
+class WaveEvent {
+  final String rideId;
+  final String fromUserId;
+  final String fromDisplayName;
+  final String toUserId;
+  final String toDisplayName;
+  final DateTime sentAt;
+
+  WaveEvent({
+    required this.rideId,
+    required this.fromUserId,
+    required this.fromDisplayName,
+    required this.toUserId,
+    required this.toDisplayName,
+    required this.sentAt,
+  });
+
+  factory WaveEvent.fromJson(Map<String, dynamic> j) => WaveEvent(
+        rideId: j['rideId']?.toString() ?? '',
+        fromUserId: j['fromUserId']?.toString() ?? '',
+        fromDisplayName: j['fromDisplayName'] as String? ?? '',
+        toUserId: j['toUserId']?.toString() ?? '',
+        toDisplayName: j['toDisplayName'] as String? ?? '',
+        sentAt: DateTime.tryParse(j['sentAt']?.toString() ?? '') ??
+            DateTime.now().toUtc(),
+      );
+}
+
+class RideProgressMetrics {
+  final double distanceCompletedKm;
+  final double? totalRouteKm;
+  final double movingTimeSeconds;
+  final bool isPaused;
+
+  const RideProgressMetrics({
+    required this.distanceCompletedKm,
+    this.totalRouteKm,
+    required this.movingTimeSeconds,
+    required this.isPaused,
+  });
+
+  double? get distanceRemainingKm => totalRouteKm == null
+      ? null
+      : (totalRouteKm! - distanceCompletedKm).clamp(0, totalRouteKm!);
+
+  int? get completionPercent {
+    if (totalRouteKm == null || totalRouteKm! <= 0) return null;
+    return ((distanceCompletedKm / totalRouteKm!) * 100).round().clamp(0, 100);
+  }
+
+  double get averageSpeedKmh {
+    if (movingTimeSeconds < 5) return 0;
+    return distanceCompletedKm / (movingTimeSeconds / 3600.0);
+  }
 }

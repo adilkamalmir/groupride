@@ -35,6 +35,11 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Ride>(e =>
         {
             e.Property(x => x.Name).HasMaxLength(200);
+            e.Property(x => x.WarningThresholdMeters).HasDefaultValue(250.0);
+            e.Property(x => x.OffRouteThresholdMeters).HasDefaultValue(150.0);
+            e.Property(x => x.OffRouteDurationSeconds).HasDefaultValue(30);
+            e.Property(x => x.StaleThresholdSeconds).HasDefaultValue(30);
+            e.Property(x => x.OfflineThresholdSeconds).HasDefaultValue(60);
             e.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedByUserId);
             e.HasOne(x => x.Timeline).WithOne(x => x.Ride).HasForeignKey<RideTimeline>(x => x.RideId);
         });

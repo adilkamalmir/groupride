@@ -1,0 +1,12 @@
+.git/
+**/bin/
+**/obj/
+apps/mobile/build/
+apps/mobile/.dart_tool/
+.pgdata/
+.env
+.env.*
+*.log
+TestResults/
+dump.rdb
+.DS_Store

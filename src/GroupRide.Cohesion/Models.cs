@@ -10,7 +10,62 @@ public record RiderPosition(
     double Lat,
     double Lng,
     double? SpeedMps,
-    DateTime Timestamp);
+    DateTime Timestamp,
+    bool IsPaused = false,
+    double DistanceCompletedKm = 0,
+    double MovingTimeSeconds = 0);
+
+public enum CohesionLevel
+{
+    Waiting = 0,
+    Green = 1,
+    Yellow = 2,
+    Red = 3
+}
+
+public enum RiderFreshness
+{
+    Live = 0,
+    Stale = 1,
+    Offline = 2
+}
+
+public record CohesionThresholds(
+    double WarningMeters = 250,
+    double SplitMeters = 500,
+    int SplitDurationSeconds = 45,
+    double OffRouteMeters = 150,
+    int OffRouteDurationSeconds = 30,
+    int StaleSeconds = 30,
+    int OfflineSeconds = 60);
+
+public record RiderCohesionStatus(
+    Guid UserId,
+    string DisplayName,
+    RideRole Role,
+    RiderStatus Status,
+    double Lat,
+    double Lng,
+    double? AlongRouteMeters,
+    double? LateralOffRouteMeters,
+    RiderFreshness Freshness,
+    int SecondsSinceLastContact,
+    bool IsOffRoute,
+    bool IsSeparated,
+    string? SeparationReason,
+    double DistanceCompletedKm,
+    double MovingTimeSeconds);
+
+public record PackCohesionSnapshot(
+    Guid RideId,
+    CohesionLevel Level,
+    double? PackStartMeters,
+    double? PackEndMeters,
+    double PackSpreadMeters,
+    IReadOnlyList<GeoPoint> PackSpanPolyline,
+    string Summary,
+    DateTime EvaluatedAt,
+    IReadOnlyList<RiderCohesionStatus> Riders);
 
 public record GeoPoint(double Lat, double Lng);
 

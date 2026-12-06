@@ -336,7 +336,7 @@ class _RideTile extends StatelessWidget {
               Text(df.format(ride.startAt.toLocal()),
                   style: const TextStyle(color: AppTheme.steel)),
               const SizedBox(height: 4),
-              Text('${ride.meetPointName} → ${ride.destinationName}',
+              Text('${ride.meetPointName} → ${ride.destinationName ?? 'Open ride'}',
                   style: const TextStyle(color: AppTheme.mist)),
               const SizedBox(height: 8),
               Text('${ride.members.length} riders',

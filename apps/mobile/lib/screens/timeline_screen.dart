@@ -19,14 +19,31 @@ class TimelineScreen extends StatefulWidget {
 class _TimelineScreenState extends State<TimelineScreen> {
   late Future<Timeline> _future;
   Ride? _ride;
+  List<RideAlert> _events = const [];
 
   @override
   void initState() {
     super.initState();
     _reload();
-    context.read<RideService>().getRide(widget.rideId).then((r) {
+    final rides = context.read<RideService>();
+    rides.getRide(widget.rideId).then((r) {
       if (mounted) setState(() => _ride = r);
     });
+    rides.getAlerts(widget.rideId).then((alerts) {
+      if (mounted) {
+        setState(() {
+          _events = alerts
+              .where((a) => const {
+                    'split',
+                    'contactlost',
+                    'regroup',
+                    'rejoined',
+                    'emergency'
+                  }.contains(a.type.toLowerCase()))
+              .toList();
+        });
+      }
+    }).catchError((_) {});
   }
 
   void _reload() {
@@ -74,6 +91,21 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 16),
+              if (_events.isNotEmpty) ...[
+                const Text(
+                  'Ride events',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                ),
+                ..._events.map(
+                  (e) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.timeline, color: AppTheme.signalSoft),
+                    title: Text(e.message),
+                    subtitle: Text(e.type),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               if (_ride != null) ...[
                 RideMapView(
                   ride: _ride!,
@@ -82,6 +114,21 @@ class _TimelineScreenState extends State<TimelineScreen> {
                   showLegend: false,
                 ),
                 const SizedBox(height: 16),
+              if (_events.isNotEmpty) ...[
+                const Text(
+                  'Ride events',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                ),
+                ..._events.map(
+                  (e) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.timeline, color: AppTheme.signalSoft),
+                    title: Text(e.message),
+                    subtitle: Text(e.type),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               ],
               Row(
                 children: [
@@ -102,6 +149,21 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 );
               }),
               const SizedBox(height: 16),
+              if (_events.isNotEmpty) ...[
+                const Text(
+                  'Ride events',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                ),
+                ..._events.map(
+                  (e) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.timeline, color: AppTheme.signalSoft),
+                    title: Text(e.message),
+                    subtitle: Text(e.type),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               const Text('Attendance', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
               ...attendance.map((a) {
                 final m = a as Map<String, dynamic>;
@@ -118,6 +180,21 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 );
               }),
               const SizedBox(height: 16),
+              if (_events.isNotEmpty) ...[
+                const Text(
+                  'Ride events',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                ),
+                ..._events.map(
+                  (e) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.timeline, color: AppTheme.signalSoft),
+                    title: Text(e.message),
+                    subtitle: Text(e.type),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               const Text('Photos', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
               if (photos.isEmpty)
                 const Text('No photos yet — add a URL from the app bar.',

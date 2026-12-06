@@ -13,10 +13,15 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<SplitDetector>();
+builder.Services.AddSingleton<RouteProjector>();
+builder.Services.AddSingleton<PackCohesionEvaluator>();
 builder.Services.AddSingleton<FuelAnalyzer>();
 builder.Services.AddSingleton<CohesionStateTracker>();
+builder.Services.AddSingleton<WaveCooldownTracker>();
+builder.Services.AddSingleton<CohesionBroadcastHelper>();
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<DemoRideSimulator>();
+builder.Services.AddHostedService<StalenessMonitorService>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>

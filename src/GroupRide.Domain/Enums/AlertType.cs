@@ -7,5 +7,7 @@ public enum AlertType
     Emergency = 2,
     Fuel = 3,
     Announcement = 4,
-    Rejoined = 5
+    Rejoined = 5,
+    ContactLost = 6,
+    Wave = 7
 }

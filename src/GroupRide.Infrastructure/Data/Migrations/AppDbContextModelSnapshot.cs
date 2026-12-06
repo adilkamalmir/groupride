@@ -38,6 +38,9 @@ namespace GroupRide.Infrastructure.Data.Migrations
                     b.Property<string>("PayloadJson")
                         .HasColumnType("text");
 
+                    b.Property<string>("RecipientsJson")
+                        .HasColumnType("text");
+
                     b.Property<Guid?>("RelatedUserId")
                         .HasColumnType("uuid");
 
@@ -221,14 +224,13 @@ namespace GroupRide.Infrastructure.Data.Migrations
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
 
-                    b.Property<double>("DestinationLat")
+                    b.Property<double?>("DestinationLat")
                         .HasColumnType("double precision");
 
-                    b.Property<double>("DestinationLng")
+                    b.Property<double?>("DestinationLng")
                         .HasColumnType("double precision");
 
                     b.Property<string>("DestinationName")
-                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<double>("MeetLat")
@@ -246,6 +248,21 @@ namespace GroupRide.Infrastructure.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<int>("OffRouteDurationSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(30);
+
+                    b.Property<double>("OffRouteThresholdMeters")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("double precision")
+                        .HasDefaultValue(150.0);
+
+                    b.Property<int>("OfflineThresholdSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(60);
+
                     b.Property<int>("PingIntervalSeconds")
                         .HasColumnType("integer");
 
@@ -258,6 +275,11 @@ namespace GroupRide.Infrastructure.Data.Migrations
                     b.Property<double>("SplitThresholdMeters")
                         .HasColumnType("double precision");
 
+                    b.Property<int>("StaleThresholdSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(30);
+
                     b.Property<DateTime>("StartAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -266,6 +288,14 @@ namespace GroupRide.Infrastructure.Data.Migrations
 
                     b.Property<int>("Status")
                         .HasColumnType("integer");
+
+                    b.Property<double?>("TotalRouteDistanceKm")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("WarningThresholdMeters")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("double precision")
+                        .HasDefaultValue(250.0);
 
                     b.HasKey("Id");
 
@@ -292,10 +322,16 @@ namespace GroupRide.Infrastructure.Data.Migrations
                     b.Property<DateTime>("JoinedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<double?>("LastAlongRouteMeters")
+                        .HasColumnType("double precision");
+
                     b.Property<double?>("LastHeading")
                         .HasColumnType("double precision");
 
                     b.Property<double?>("LastLat")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("LastLateralOffRouteMeters")
                         .HasColumnType("double precision");
 
                     b.Property<double?>("LastLng")
@@ -306,6 +342,15 @@ namespace GroupRide.Infrastructure.Data.Migrations
 
                     b.Property<double?>("LastSpeedMps")
                         .HasColumnType("double precision");
+
+                    b.Property<DateTime?>("LeftAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double>("MovingTimeSeconds")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime?>("PausedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("RideId")
                         .HasColumnType("uuid");

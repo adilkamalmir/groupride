@@ -1,5 +1,6 @@
 using System.Text.Json;
 using GroupRide.Api.Dtos;
+using GroupRide.Api.Services;
 using GroupRide.Cohesion;
 using GroupRide.Domain.Entities;
 using GroupRide.Domain.Enums;
@@ -13,8 +14,8 @@ namespace GroupRide.Api.Hubs;
 public class RideHub : Hub
 {
     private readonly AppDbContext _db;
-    private readonly SplitDetector _splitDetector;
-    private readonly CohesionStateTracker _tracker;
+    private readonly CohesionBroadcastHelper _cohesionHelper;
+    private readonly WaveCooldownTracker _waveCooldown;
     private readonly FuelAnalyzer _fuelAnalyzer;
     private readonly IMapProvider _maps;
     private readonly IPushSender _push;
@@ -23,8 +24,8 @@ public class RideHub : Hub
 
     public RideHub(
         AppDbContext db,
-        SplitDetector splitDetector,
-        CohesionStateTracker tracker,
+        CohesionBroadcastHelper cohesionHelper,
+        WaveCooldownTracker waveCooldown,
         FuelAnalyzer fuelAnalyzer,
         IMapProvider maps,
         IPushSender push,
@@ -32,8 +33,8 @@ public class RideHub : Hub
         ILogger<RideHub> logger)
     {
         _db = db;
-        _splitDetector = splitDetector;
-        _tracker = tracker;
+        _cohesionHelper = cohesionHelper;
+        _waveCooldown = waveCooldown;
         _fuelAnalyzer = fuelAnalyzer;
         _maps = maps;
         _push = push;
@@ -45,20 +46,23 @@ public class RideHub : Hub
     {
         var userId = GetUserId();
         var member = await _db.RideMembers.FirstOrDefaultAsync(m => m.RideId == rideId && m.UserId == userId);
-        if (member is null)
-            throw new HubException("Not a member of this ride");
+        if (member is null || member.LeftAt is not null)
+            throw new HubException("Not an active member of this ride");
 
         await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(rideId));
         await Clients.Caller.SendAsync("JoinedRide", rideId);
 
-        // Immediately show every rider that already has a known position.
-        var members = await _db.RideMembers
-            .Include(m => m.User)
-            .Where(m => m.RideId == rideId && m.LastLat != null && m.LastLng != null)
-            .ToListAsync();
-        if (members.Count > 0)
+        var ride = await _db.Rides
+            .Include(r => r.Members).ThenInclude(m => m.User)
+            .FirstOrDefaultAsync(r => r.Id == rideId);
+        if (ride is null) return;
+
+        var activeMembers = ride.Members
+            .Where(m => m.LeftAt is null && m.LastLat != null && m.LastLng != null)
+            .ToList();
+        if (activeMembers.Count > 0)
         {
-            var locations = members.Select(m => new
+            var locations = activeMembers.Select(m => new
             {
                 m.UserId,
                 m.User.DisplayName,
@@ -71,6 +75,7 @@ public class RideHub : Hub
                 m.LastLocationAt
             });
             await Clients.Caller.SendAsync("RiderLocationsUpdated", locations);
+            await _cohesionHelper.EvaluateAndBroadcastAsync(_db, ride, persistDb: false);
         }
     }
 
@@ -90,17 +95,24 @@ public class RideHub : Hub
         if (ride is null || ride.Status != RideStatus.Live)
             throw new HubException("Ride is not live");
 
-        var member = ride.Members.FirstOrDefault(m => m.UserId == userId)
-                     ?? throw new HubException("Not a member");
+        var member = ride.Members.FirstOrDefault(m => m.UserId == userId && m.LeftAt is null)
+                     ?? throw new HubException("Not an active member");
 
         var ts = dto.Timestamp?.ToUniversalTime() ?? DateTime.UtcNow;
         var prevLat = member.LastLat;
         var prevLng = member.LastLng;
+        var prevTs = member.LastLocationAt;
 
         if (prevLat is not null && prevLng is not null)
         {
             var delta = GeoMath.HaversineMeters(prevLat.Value, prevLng.Value, dto.Lat, dto.Lng) / 1000.0;
             member.DistanceSinceStartKm += delta;
+        }
+
+        if (member.Status != RiderStatus.Paused && prevTs is not null && (dto.SpeedMps ?? 0) >= 0.5)
+        {
+            var dtSec = Math.Clamp((ts - prevTs.Value).TotalSeconds, 0, 60);
+            member.MovingTimeSeconds += dtSec;
         }
 
         member.LastLat = dto.Lat;
@@ -110,8 +122,8 @@ public class RideHub : Hub
         member.LastLocationAt = ts;
         member.Attended = true;
 
-        // Auto-stopped if speed near zero for this ping
-        if (member.Status != RiderStatus.Emergency && member.Status != RiderStatus.FuelNeeded)
+        // Auto-stopped if speed near zero for this ping (preserve Paused, Emergency, FuelNeeded)
+        if (member.Status is not (RiderStatus.Emergency or RiderStatus.FuelNeeded or RiderStatus.Paused))
         {
             if (dto.SpeedMps is not null && dto.SpeedMps < 0.5)
                 member.Status = RiderStatus.Stopped;
@@ -149,7 +161,7 @@ public class RideHub : Hub
         await _db.SaveChangesAsync();
 
         var locations = ride.Members
-            .Where(m => m.LastLat is not null)
+            .Where(m => m.LeftAt is null && m.LastLat is not null)
             .Select(m => new
             {
                 m.UserId,
@@ -165,78 +177,14 @@ public class RideHub : Hub
 
         await Clients.Group(GroupName(rideId)).SendAsync("RiderLocationsUpdated", locations);
 
-        // Cohesion evaluation
-        var positions = ride.Members
-            .Where(m => m.LastLat is not null && m.LastLng is not null)
-            .Select(m => new RiderPosition(
-                m.UserId, m.User.DisplayName, m.Role, m.Status,
-                m.LastLat!.Value, m.LastLng!.Value, m.LastSpeedMps, m.LastLocationAt ?? ts))
-            .ToList();
-
-        var cohesion = _splitDetector.Evaluate(positions, 300, ride.SplitThresholdMeters);
-        var (becameSplit, becameJoined, shouldSuggestRegroup, _) =
-            _tracker.Update(rideId, cohesion, ride.SplitDurationSeconds);
-
-        var allMemberIds = ride.Members.Select(m => m.UserId).ToList();
-
-        if (becameSplit)
-        {
-            var alert = CreateAlert(
-                rideId, AlertType.Split, cohesion.Summary, allMemberIds,
-                JsonSerializer.Serialize(new
-                {
-                    cohesion.SplitRiderCount,
-                    Riders = cohesion.SplitRiders,
-                    Centroid = cohesion.ClusterCentroid
-                }));
-            _db.Alerts.Add(alert);
-            await _db.SaveChangesAsync();
-
-            await Clients.Group(GroupName(rideId)).SendAsync("AlertRaised", ToAlertDto(alert));
-            await _push.SendToUsersAsync(allMemberIds, "Group split", cohesion.Summary);
-        }
-
-        if (becameJoined)
-        {
-            var alert = CreateAlert(rideId, AlertType.Rejoined, "Group has regrouped.", allMemberIds);
-            _db.Alerts.Add(alert);
-            await _db.SaveChangesAsync();
-            await Clients.Group(GroupName(rideId)).SendAsync("AlertRaised", ToAlertDto(alert));
-        }
-
-        if (shouldSuggestRegroup && cohesion.IsSplit)
-        {
-            var lead = positions.FirstOrDefault(p => p.Role == RideRole.Leader) ?? positions.First();
-            var pois = await _maps.FindRegroupPointsNearAsync(lead.Lat, lead.Lng, 15_000);
-            var best = pois.FirstOrDefault() ?? new RegroupPointCandidate("Pull over safely", "rest", lead.Lat, lead.Lng, 0);
-            var distKm = best.DistanceMeters / 1000.0;
-            var msg = $"Regroup recommended in {distKm:0.0} km at {best.Name}";
-
-            // Regroup primarily for leader + sweep
-            var recipients = ride.Members
-                .Where(m => m.Role is RideRole.Leader or RideRole.Sweep)
-                .Select(m => m.UserId)
-                .DefaultIfEmpty(lead.UserId)
-                .ToList();
-
-            var alert = CreateAlert(rideId, AlertType.Regroup, msg, recipients, JsonSerializer.Serialize(best));
-            _db.Alerts.Add(alert);
-            await _db.SaveChangesAsync();
-            _tracker.MarkRegroupSuggested(rideId);
-
-            await Clients.Group(GroupName(rideId)).SendAsync("RegroupSuggested", new
-            {
-                Message = msg,
-                Point = best
-            });
-            await Clients.Group(GroupName(rideId)).SendAsync("AlertRaised", ToAlertDto(alert));
-        }
+        // Route-corridor pack cohesion evaluation & broadcast
+        await _cohesionHelper.EvaluateAndBroadcastAsync(_db, ride, persistDb: true);
 
         // Periodic fuel check (cheap): every location update from leader
         if (member.Role == RideRole.Leader)
         {
             var bikes = ride.Members
-                .Where(m => m.User.Bike is not null)
+                .Where(m => m.LeftAt is null && m.User.Bike is not null)
                 .Select(m => (
                     m.UserId,
                     m.User.DisplayName,
@@ -253,6 +201,70 @@ public class RideHub : Hub
                 });
             }
         }
+    }
+
+    public async Task SetPaused(Guid rideId, bool isPaused)
+    {
+        var userId = GetUserId();
+        var ride = await _db.Rides
+            .Include(r => r.Members).ThenInclude(m => m.User)
+            .FirstOrDefaultAsync(r => r.Id == rideId)
+            ?? throw new HubException("Ride not found");
+
+        var member = ride.Members.FirstOrDefault(m => m.UserId == userId && m.LeftAt is null)
+            ?? throw new HubException("Not an active member");
+
+        if (isPaused)
+        {
+            member.Status = RiderStatus.Paused;
+            member.PausedAt ??= DateTime.UtcNow;
+        }
+        else
+        {
+            member.Status = RiderStatus.Riding;
+            member.PausedAt = null;
+        }
+
+        await _db.SaveChangesAsync();
+
+        await Clients.Group(GroupName(rideId)).SendAsync("RiderStatusChanged", new
+        {
+            member.UserId,
+            member.User.DisplayName,
+            Status = member.Status.ToString(),
+            IsPaused = isPaused
+        });
+
+        await _cohesionHelper.EvaluateAndBroadcastAsync(_db, ride, persistDb: false);
+    }
+
+    public async Task<WaveAckDto> SendWave(Guid rideId, Guid targetUserId)
+    {
+        var userId = GetUserId();
+        var members = await _db.RideMembers
+            .Include(m => m.User)
+            .Where(m => m.RideId == rideId && m.LeftAt == null)
+            .ToListAsync();
+
+        var sender = members.FirstOrDefault(m => m.UserId == userId)
+            ?? throw new HubException("Not an active member");
+        var target = members.FirstOrDefault(m => m.UserId == targetUserId)
+            ?? throw new HubException("Target rider is not active in this ride");
+
+        var (accepted, remaining) = _waveCooldown.TrySend(rideId, userId, targetUserId);
+        if (!accepted)
+            return new WaveAckDto(false, remaining);
+
+        var dto = new WaveReceivedDto(
+            rideId,
+            userId,
+            sender.User.DisplayName,
+            targetUserId,
+            target.User.DisplayName,
+            DateTime.UtcNow);
+
+        await Clients.Group(GroupName(rideId)).SendAsync("WaveReceived", dto);
+        return new WaveAckDto(true, 0);
     }
 
     public async Task SetStatus(Guid rideId, SetStatusRequest req)
@@ -440,9 +452,18 @@ public class RideHub : Hub
             var next = ride.Stops.OrderBy(s => s.SortOrder).FirstOrDefault();
             if (next is null)
             {
-                targetLat = ride.DestinationLat;
-                targetLng = ride.DestinationLng;
-                label = ride.DestinationName;
+                if (ride.DestinationLat is double dLat && ride.DestinationLng is double dLng)
+                {
+                    targetLat = dLat;
+                    targetLng = dLng;
+                    label = ride.DestinationName ?? "Destination";
+                }
+                else
+                {
+                    targetLat = ride.MeetLat;
+                    targetLng = ride.MeetLng;
+                    label = ride.MeetPointName;
+                }
             }
             else
             {

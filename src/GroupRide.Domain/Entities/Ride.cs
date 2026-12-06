@@ -15,15 +15,21 @@ public class Ride
     public double MeetLat { get; set; }
     public double MeetLng { get; set; }
 
-    public string DestinationName { get; set; } = string.Empty;
-    public double DestinationLat { get; set; }
-    public double DestinationLng { get; set; }
+    public string? DestinationName { get; set; }
+    public double? DestinationLat { get; set; }
+    public double? DestinationLng { get; set; }
 
     /// <summary>Encoded polyline or JSON array of [lat,lng] points.</summary>
     public string? RoutePolyline { get; set; }
+    public double? TotalRouteDistanceKm { get; set; }
 
+    public double WarningThresholdMeters { get; set; } = 250;
     public double SplitThresholdMeters { get; set; } = 500;
     public int SplitDurationSeconds { get; set; } = 45;
+    public double OffRouteThresholdMeters { get; set; } = 150;
+    public int OffRouteDurationSeconds { get; set; } = 30;
+    public int StaleThresholdSeconds { get; set; } = 30;
+    public int OfflineThresholdSeconds { get; set; } = 60;
     public int PingIntervalSeconds { get; set; } = 8;
 
     public DateTime? StartedAt { get; set; }

@@ -30,6 +30,10 @@ class RideService {
     return Ride.fromJson(data as Map<String, dynamic>);
   }
 
+  Future<void> leaveRide(String id) async {
+    await _api.post('/api/rides/$id/leave', {});
+  }
+
   Future<void> deleteRide(String id) async {
     try {
       await _api.delete('/api/rides/$id');

@@ -17,13 +17,18 @@ public record CreateRideRequest(
     string MeetPointName,
     double MeetLat,
     double MeetLng,
-    string DestinationName,
-    double DestinationLat,
-    double DestinationLng,
+    string? DestinationName,
+    double? DestinationLat,
+    double? DestinationLng,
     string? RoutePolyline,
     List<RideStopDto>? Stops,
+    double? WarningThresholdMeters,
     double? SplitThresholdMeters,
     int? SplitDurationSeconds,
+    double? OffRouteThresholdMeters,
+    int? OffRouteDurationSeconds,
+    int? StaleThresholdSeconds,
+    int? OfflineThresholdSeconds,
     bool? ResolvePlaces,
     bool? BuildMotorcycleRoute);
 
@@ -47,7 +52,11 @@ public record MemberDto(
     string InviteStatus,
     double? LastLat,
     double? LastLng,
-    DateTime? LastLocationAt);
+    DateTime? LastLocationAt,
+    double DistanceSinceStartKm = 0,
+    double MovingTimeSeconds = 0,
+    bool IsPaused = false,
+    DateTime? LeftAt = null);
 
 public record RideDto(
     Guid Id,
@@ -57,12 +66,18 @@ public record RideDto(
     string MeetPointName,
     double MeetLat,
     double MeetLng,
-    string DestinationName,
-    double DestinationLat,
-    double DestinationLng,
+    string? DestinationName,
+    double? DestinationLat,
+    double? DestinationLng,
     string? RoutePolyline,
+    double? TotalRouteDistanceKm,
+    double WarningThresholdMeters,
     double SplitThresholdMeters,
     int SplitDurationSeconds,
+    double OffRouteThresholdMeters,
+    int OffRouteDurationSeconds,
+    int StaleThresholdSeconds,
+    int OfflineThresholdSeconds,
     int PingIntervalSeconds,
     DateTime? StartedAt,
     DateTime? CompletedAt,
@@ -140,3 +155,43 @@ public record EmergencyDto(
     bool IsResolved);
 
 public record AddTimelinePhotosRequest(List<string> PhotoUrls);
+
+public record GeoPointDto(double Lat, double Lng);
+
+public record RiderCohesionStatusDto(
+    Guid UserId,
+    string DisplayName,
+    string Role,
+    string Status,
+    double Lat,
+    double Lng,
+    double? AlongRouteMeters,
+    double? LateralOffRouteMeters,
+    string Freshness,
+    int SecondsSinceLastContact,
+    bool IsOffRoute,
+    bool IsSeparated,
+    string? SeparationReason,
+    double DistanceCompletedKm,
+    double MovingTimeSeconds);
+
+public record PackCohesionDto(
+    Guid RideId,
+    string Level,
+    double? PackStartMeters,
+    double? PackEndMeters,
+    double PackSpreadMeters,
+    List<GeoPointDto> PackSpanPolyline,
+    string Summary,
+    DateTime EvaluatedAt,
+    List<RiderCohesionStatusDto> Riders);
+
+public record WaveAckDto(bool Accepted, int CooldownRemainingSeconds);
+
+public record WaveReceivedDto(
+    Guid RideId,
+    Guid FromUserId,
+    string FromDisplayName,
+    Guid ToUserId,
+    string ToDisplayName,
+    DateTime SentAt);

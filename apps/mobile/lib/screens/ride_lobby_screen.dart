@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
 import '../services/auth_service.dart';
@@ -77,6 +78,13 @@ class _RideLobbyScreenState extends State<RideLobbyScreen> {
     final isLeader = ride.members.any(
       (m) => m.userId == me && m.role.toLowerCase() == 'leader',
     );
+    final isSweep = ride.members.any(
+      (m) => m.userId == me && m.role.toLowerCase() == 'sweep',
+    );
+    final leaderInactive = !ride.members.any(
+      (m) => m.role.toLowerCase() == 'leader' && m.leftAt == null,
+    );
+    final canStart = isLeader || (isSweep && leaderInactive);
     final cd = ride.countdown;
 
     return Scaffold(
@@ -102,7 +110,10 @@ class _RideLobbyScreenState extends State<RideLobbyScreen> {
           RideMapView(ride: ride, height: 220),
           const SizedBox(height: 16),
           _InfoRow(label: 'Meet', value: ride.meetPointName),
-          _InfoRow(label: 'Destination', value: ride.destinationName),
+          _InfoRow(
+            label: 'Destination',
+            value: ride.destinationName ?? 'Spontaneous / Open ride',
+          ),
           const SizedBox(height: 8),
           const Text('Stops', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
           ...ride.stops.map(
@@ -185,9 +196,11 @@ class _RideLobbyScreenState extends State<RideLobbyScreen> {
             ),
           ],
           const SizedBox(height: 24),
-          if (isLeader && !ride.isLive && !ride.isCompleted) ...[
+          if (canStart && !ride.isLive && !ride.isCompleted) ...[
             ElevatedButton(
               onPressed: () async {
+                if (!await _ensureConsentAccepted()) return;
+                if (!mounted) return;
                 await context.read<RideService>().startRide(ride.id);
                 if (!mounted) return;
                 Navigator.of(context).pushReplacement(
@@ -199,6 +212,8 @@ class _RideLobbyScreenState extends State<RideLobbyScreen> {
             const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: () async {
+                if (!await _ensureConsentAccepted()) return;
+                if (!mounted) return;
                 var startedOnApi = false;
                 try {
                   await context.read<RideService>().startDemo(ride.id);
@@ -222,7 +237,9 @@ class _RideLobbyScreenState extends State<RideLobbyScreen> {
           ],
           if (ride.isLive)
             ElevatedButton(
-              onPressed: () {
+              onPressed: () async {
+                if (!await _ensureConsentAccepted()) return;
+                if (!mounted) return;
                 Navigator.of(context).pushReplacement(
                   MaterialPageRoute(builder: (_) => LiveRideScreen(rideId: ride.id)),
                 );
@@ -232,6 +249,41 @@ class _RideLobbyScreenState extends State<RideLobbyScreen> {
         ],
       ),
     );
+  }
+
+  Future<bool> _ensureConsentAccepted() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('groupride_consent_accepted') == true) return true;
+    if (!mounted) return false;
+
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Active-ride location & safety notice'),
+        content: const Text(
+          'GroupRide shares your live location with invited members of this ride while it is active—including in the background so your group sees if you fall behind or lose signal.\n\n'
+          'Location sharing stops when you leave or the ride ends. Cellular dead zones may pause updates (showing your last known location) and continuous GPS uses battery.\n\n'
+          'GroupRide is a peer companion and is NOT a replacement for 911 or official emergency services.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('I Understand & Join'),
+          ),
+        ],
+      ),
+    );
+
+    if (accepted == true) {
+      await prefs.setBool('groupride_consent_accepted', true);
+      return true;
+    }
+    return false;
   }
 }
 
@@ -279,6 +331,41 @@ class _CountdownCard extends StatelessWidget {
       ),
     );
   }
+
+  Future<bool> _ensureConsentAccepted() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('groupride_consent_accepted') == true) return true;
+    if (!mounted) return false;
+
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Active-ride location & safety notice'),
+        content: const Text(
+          'GroupRide shares your live location with invited members of this ride while it is active—including in the background so your group sees if you fall behind or lose signal.\n\n'
+          'Location sharing stops when you leave or the ride ends. Cellular dead zones may pause updates (showing your last known location) and continuous GPS uses battery.\n\n'
+          'GroupRide is a peer companion and is NOT a replacement for 911 or official emergency services.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('I Understand & Join'),
+          ),
+        ],
+      ),
+    );
+
+    if (accepted == true) {
+      await prefs.setBool('groupride_consent_accepted', true);
+      return true;
+    }
+    return false;
+  }
 }
 
 class _InfoRow extends StatelessWidget {
@@ -301,5 +388,40 @@ class _InfoRow extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<bool> _ensureConsentAccepted() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('groupride_consent_accepted') == true) return true;
+    if (!mounted) return false;
+
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Active-ride location & safety notice'),
+        content: const Text(
+          'GroupRide shares your live location with invited members of this ride while it is active—including in the background so your group sees if you fall behind or lose signal.\n\n'
+          'Location sharing stops when you leave or the ride ends. Cellular dead zones may pause updates (showing your last known location) and continuous GPS uses battery.\n\n'
+          'GroupRide is a peer companion and is NOT a replacement for 911 or official emergency services.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('I Understand & Join'),
+          ),
+        ],
+      ),
+    );
+
+    if (accepted == true) {
+      await prefs.setBool('groupride_consent_accepted', true);
+      return true;
+    }
+    return false;
   }
 }

@@ -44,7 +44,7 @@ public static class RideEndpoints
             return Results.Ok(MapRide(ride));
         });
 
-        g.MapPost("/", async (CreateRideRequest req, ClaimsPrincipal principal, AppDbContext db, IMapProvider maps) =>
+        g.MapPost("/", async (CreateRideRequest req, ClaimsPrincipal principal, AppDbContext db, IMapProvider maps, RouteProjector projector) =>
         {
             var userId = principal.GetUserId();
 
@@ -54,6 +54,8 @@ public static class RideEndpoints
             var destLng = req.DestinationLng;
             var meetName = req.MeetPointName;
             var destName = req.DestinationName;
+            var hasDestination = !string.IsNullOrWhiteSpace(destName) ||
+                                 (destLat is not null && destLng is not null && (destLat != 0 || destLng != 0));
 
             var resolvePlaces = req.ResolvePlaces ?? true;
             if (resolvePlaces)
@@ -68,7 +70,7 @@ public static class RideEndpoints
                     meetName = meet.FormattedAddress;
                 }
 
-                if (destLat == 0 && destLng == 0)
+                if (hasDestination && (destLat is null or 0) && (destLng is null or 0) && !string.IsNullOrWhiteSpace(destName))
                 {
                     var dest = await maps.GeocodeAsync(destName);
                     if (dest is null)
@@ -112,7 +114,8 @@ public static class RideEndpoints
             }
 
             string? routePolyline = req.RoutePolyline;
-            var buildRoute = req.BuildMotorcycleRoute ?? string.IsNullOrWhiteSpace(routePolyline);
+            var buildRoute = (req.BuildMotorcycleRoute ?? string.IsNullOrWhiteSpace(routePolyline)) &&
+                             hasDestination && destLat is double routeDestLat && destLng is double routeDestLng;
             if (buildRoute)
             {
                 var waypoints = new List<RouteWaypoint>
@@ -120,7 +123,7 @@ public static class RideEndpoints
                     new(meetName, meetLat, meetLng)
                 };
                 waypoints.AddRange(stops.OrderBy(s => s.SortOrder).Select(s => new RouteWaypoint(s.Name, s.Lat, s.Lng)));
-                waypoints.Add(new RouteWaypoint(destName, destLat, destLng));
+                waypoints.Add(new RouteWaypoint(destName ?? "Destination", destLat!.Value, destLng!.Value));
 
                 var route = await maps.GetMotorcycleRouteAsync(waypoints);
                 if (route?.DecodedPath is { Count: > 0 })
@@ -145,6 +148,11 @@ public static class RideEndpoints
                 }
             }
 
+            var parsedRoute = projector.ParsePolyline(routePolyline);
+            double? totalRouteKm = parsedRoute.Count >= 2
+                ? Math.Round(projector.TotalDistanceMeters(parsedRoute) / 1000.0, 2)
+                : null;
+
             var ride = new Ride
             {
                 Name = req.Name,
@@ -154,12 +162,18 @@ public static class RideEndpoints
                 MeetPointName = meetName,
                 MeetLat = meetLat,
                 MeetLng = meetLng,
-                DestinationName = destName,
-                DestinationLat = destLat,
-                DestinationLng = destLng,
+                DestinationName = hasDestination ? destName : null,
+                DestinationLat = hasDestination ? destLat : null,
+                DestinationLng = hasDestination ? destLng : null,
                 RoutePolyline = routePolyline,
+                TotalRouteDistanceKm = totalRouteKm,
+                WarningThresholdMeters = req.WarningThresholdMeters ?? 250,
                 SplitThresholdMeters = req.SplitThresholdMeters ?? 500,
-                SplitDurationSeconds = req.SplitDurationSeconds ?? 45
+                SplitDurationSeconds = req.SplitDurationSeconds ?? 45,
+                OffRouteThresholdMeters = req.OffRouteThresholdMeters ?? 150,
+                OffRouteDurationSeconds = req.OffRouteDurationSeconds ?? 30,
+                StaleThresholdSeconds = req.StaleThresholdSeconds ?? 30,
+                OfflineThresholdSeconds = req.OfflineThresholdSeconds ?? 60
             };
 
             foreach (var s in stops)
@@ -275,22 +289,51 @@ public static class RideEndpoints
             var userId = principal.GetUserId();
             var ride = await LoadRide(db, id);
             if (ride is null) return Results.NotFound();
-            if (ride.Members.FirstOrDefault(m => m.UserId == userId)?.Role != RideRole.Leader)
+            var me = ride.Members.FirstOrDefault(m => m.UserId == userId && m.LeftAt is null);
+            var leader = ride.Members.FirstOrDefault(m => m.Role == RideRole.Leader);
+            var leaderInactive = leader is null || leader.LeftAt is not null;
+            if (me is null || (me.Role != RideRole.Leader && !(me.Role == RideRole.Sweep && leaderInactive)))
                 return Results.Forbid();
 
             ride.Status = RideStatus.Live;
             ride.StartedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
-            await hub.Clients.Group($"ride:{id}").SendAsync("RideStateChanged", MapRide(await LoadRide(db, id)!));
-            return Results.Ok(MapRide(await LoadRide(db, id)!));
+            var updated = (await LoadRide(db, id))!;
+            await hub.Clients.Group($"ride:{id}").SendAsync("RideStateChanged", MapRide(updated));
+            return Results.Ok(MapRide(updated));
         });
 
-        g.MapPost("/{id:guid}/end", async (Guid id, ClaimsPrincipal principal, AppDbContext db, IHubContext<RideHub> hub, CohesionStateTracker tracker) =>
+        g.MapPost("/{id:guid}/leave", async (Guid id, ClaimsPrincipal principal, AppDbContext db, IHubContext<RideHub> hub) =>
         {
             var userId = principal.GetUserId();
             var ride = await LoadRide(db, id);
             if (ride is null) return Results.NotFound();
-            if (ride.Members.FirstOrDefault(m => m.UserId == userId)?.Role != RideRole.Leader)
+            var me = ride.Members.FirstOrDefault(m => m.UserId == userId);
+            if (me is null) return Results.Forbid();
+
+            me.LeftAt ??= DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            await hub.Clients.Group($"ride:{id}").SendAsync("RiderLeft", new
+            {
+                rideId = id,
+                userId,
+                displayName = me.User.DisplayName
+            });
+            return Results.Ok(new { rideId = id, leftAt = me.LeftAt });
+        });
+
+        g.MapPost("/{id:guid}/end", async (Guid id, ClaimsPrincipal principal, AppDbContext db, IHubContext<RideHub> hub, CohesionStateTracker tracker, WaveCooldownTracker waveCooldown) =>
+        {
+            var userId = principal.GetUserId();
+            var ride = await LoadRide(db, id);
+            if (ride is null) return Results.NotFound();
+            var me = ride.Members.FirstOrDefault(m => m.UserId == userId && m.LeftAt is null);
+            var leader = ride.Members.FirstOrDefault(m => m.Role == RideRole.Leader);
+            var leaderOfflineOrLeft = leader is null ||
+                leader.LeftAt is not null ||
+                (leader.LastLocationAt is not null &&
+                 (DateTime.UtcNow - leader.LastLocationAt.Value.ToUniversalTime()).TotalSeconds > ride.OfflineThresholdSeconds);
+            if (me is null || (me.Role != RideRole.Leader && !(me.Role == RideRole.Sweep && leaderOfflineOrLeft)))
                 return Results.Forbid();
 
             ride.Status = RideStatus.Completed;
@@ -339,8 +382,11 @@ public static class RideEndpoints
 
             await db.SaveChangesAsync();
             tracker.Clear(id);
-            await hub.Clients.Group($"ride:{id}").SendAsync("RideStateChanged", MapRide(await LoadRide(db, id)!));
-            return Results.Ok(MapRide(await LoadRide(db, id)!));
+            waveCooldown.ClearRide(id);
+            var updated = (await LoadRide(db, id))!;
+            await hub.Clients.Group($"ride:{id}").SendAsync("RideEnded", new { rideId = id, completedAt = ride.CompletedAt });
+            await hub.Clients.Group($"ride:{id}").SendAsync("RideStateChanged", MapRide(updated));
+            return Results.Ok(MapRide(updated));
         });
 
         g.MapGet("/{id:guid}/timeline", async (Guid id, ClaimsPrincipal principal, AppDbContext db) =>
@@ -602,18 +648,25 @@ public static class RideEndpoints
             r.Id, r.Name, r.StartAt, r.Status.ToString(),
             r.MeetPointName, r.MeetLat, r.MeetLng,
             r.DestinationName, r.DestinationLat, r.DestinationLng,
-            r.RoutePolyline, r.SplitThresholdMeters, r.SplitDurationSeconds, r.PingIntervalSeconds,
+            r.RoutePolyline, r.TotalRouteDistanceKm,
+            r.WarningThresholdMeters, r.SplitThresholdMeters, r.SplitDurationSeconds,
+            r.OffRouteThresholdMeters, r.OffRouteDurationSeconds,
+            r.StaleThresholdSeconds, r.OfflineThresholdSeconds,
+            r.PingIntervalSeconds,
             r.StartedAt, r.CompletedAt, token,
             r.Stops.OrderBy(s => s.SortOrder).Select(s =>
                 new RideStopDto(s.Id, s.Name, s.Kind, s.Lat, s.Lng, s.SortOrder, s.DistanceFromStartKm)).ToList(),
             r.Members.Select(m => new MemberDto(
                 m.UserId, m.User.DisplayName, m.Role.ToString(), m.Status.ToString(),
-                m.InviteStatus.ToString(), m.LastLat, m.LastLng, m.LastLocationAt)).ToList());
+                m.InviteStatus.ToString(), m.LastLat, m.LastLng, m.LastLocationAt,
+                m.DistanceSinceStartKm, m.MovingTimeSeconds, m.Status == RiderStatus.Paused, m.LeftAt)).ToList());
     }
 
     private static string GenerateToken()
     {
-        var bytes = RandomNumberGenerator.GetBytes(9);
-        return Convert.ToBase64String(bytes).Replace("+", "").Replace("/", "").Replace("=", "")[..12].ToLowerInvariant();
+        // Keep only URL-safe chars without shrinking length (old Replace→[..12] could throw).
+        var bytes = RandomNumberGenerator.GetBytes(12);
+        var raw = Convert.ToHexString(bytes).ToLowerInvariant();
+        return raw[..12];
     }
 }

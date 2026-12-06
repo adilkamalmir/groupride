@@ -1,18 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:path_provider/path_provider.dart';
-import 'dart:io';
 
-/// Publishes GPS every [intervalSeconds] and buffers pings while offline.
+/// Publishes GPS every [intervalSeconds] with battery-tuned background settings and offline buffering.
 class LocationService extends ChangeNotifier {
   Timer? _timer;
   StreamSubscription<Position>? _positionSub;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   bool tracking = false;
+  bool isOffline = false;
   Position? lastPosition;
   final List<Map<String, dynamic>> _buffer = [];
   Future<void> Function(Map<String, dynamic> ping)? onPing;
@@ -26,8 +27,7 @@ class LocationService extends ChangeNotifier {
         permission == LocationPermission.denied) {
       return false;
     }
-    final service = await Geolocator.isLocationServiceEnabled();
-    return service;
+    return await Geolocator.isLocationServiceEnabled();
   }
 
   Future<Position?> currentPosition() async {
@@ -57,6 +57,33 @@ class LocationService extends ChangeNotifier {
     }
   }
 
+  LocationSettings _activeRideSettings() {
+    if (Platform.isIOS) {
+      return AppleSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 15,
+        pauseLocationUpdatesAutomatically: false,
+        allowBackgroundLocationUpdates: true,
+        showBackgroundLocationIndicator: true,
+      );
+    }
+    if (Platform.isAndroid) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 15,
+        foregroundNotificationConfig: const ForegroundNotificationConfig(
+          notificationTitle: 'GroupRide active',
+          notificationText: 'Sharing live pack position with your group',
+          enableWakeLock: false,
+        ),
+      );
+    }
+    return const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 15,
+    );
+  }
+
   Future<void> start({int intervalSeconds = 8}) async {
     if (tracking) return;
     final ok = await ensurePermission();
@@ -65,13 +92,12 @@ class LocationService extends ChangeNotifier {
     tracking = true;
     await _loadBuffer();
 
-    final settings = const LocationSettings(
-      accuracy: LocationAccuracy.bestForNavigation,
-      distanceFilter: 5,
-    );
+    final initialConn = await Connectivity().checkConnectivity();
+    isOffline = initialConn.contains(ConnectivityResult.none);
 
-    _positionSub = Geolocator.getPositionStream(locationSettings: settings)
-        .listen((pos) {
+    _positionSub =
+        Geolocator.getPositionStream(locationSettings: _activeRideSettings())
+            .listen((pos) {
       lastPosition = pos;
       notifyListeners();
     });
@@ -80,8 +106,15 @@ class LocationService extends ChangeNotifier {
       await _emit();
     });
 
-    _connectivitySub = Connectivity().onConnectivityChanged.listen((_) async {
-      await flushBuffer();
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) async {
+      final nowOffline = results.contains(ConnectivityResult.none);
+      if (isOffline != nowOffline) {
+        isOffline = nowOffline;
+        notifyListeners();
+      }
+      if (!nowOffline) {
+        await flushBuffer();
+      }
     });
 
     await _emit();
@@ -104,7 +137,7 @@ class LocationService extends ChangeNotifier {
       final pos = lastPosition ??
           await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.bestForNavigation,
+              accuracy: LocationAccuracy.high,
             ),
           );
       lastPosition = pos;
@@ -119,6 +152,7 @@ class LocationService extends ChangeNotifier {
 
       final connectivity = await Connectivity().checkConnectivity();
       final offline = connectivity.contains(ConnectivityResult.none);
+      isOffline = offline;
 
       if (offline || onPing == null) {
         _buffer.add(ping);
@@ -150,6 +184,7 @@ class LocationService extends ChangeNotifier {
       }
     }
     await _persistBuffer();
+    notifyListeners();
   }
 
   Future<File> _bufferFile() async {

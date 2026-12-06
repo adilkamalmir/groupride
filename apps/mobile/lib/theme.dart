@@ -78,6 +78,7 @@ class AppTheme {
       case 'riding':
         return riding;
       case 'stopped':
+      case 'paused':
         return stopped;
       case 'emergency':
         return emergency;
