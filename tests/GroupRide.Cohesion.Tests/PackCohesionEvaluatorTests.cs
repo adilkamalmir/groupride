@@ -1,3 +1,4 @@
+using GroupRide.Api.Services;
 using GroupRide.Cohesion;
 using GroupRide.Domain.Enums;
 using Xunit;
@@ -161,5 +162,109 @@ public class PackCohesionEvaluatorTests
 
         Assert.Equal(CohesionLevel.Green, snap.Level);
         Assert.Empty(snap.PackSpanPolyline);
+    }
+
+    [Fact]
+    public void OffRouteOver150m_Debounced30s_TurnsRedAfterDuration()
+    {
+        var tracker = new CohesionStateTracker();
+        var rideId = Guid.NewGuid();
+        var t0 = new DateTime(2026, 12, 6, 12, 10, 0, DateTimeKind.Utc);
+        var lead = Guid.NewGuid();
+        var mia = Guid.NewGuid();
+
+        // ~195 m east of the north-south route, while <250 m straight-line from Lead
+        List<RiderPosition> Positions(DateTime t) =>
+        [
+            Rider(lead, "Lead", RideRole.Leader, 45.4060, -75.7000, t),
+            Rider(mia, "Mia", RideRole.Rider, 45.4060, -75.6975, t),
+        ];
+
+        var s0 = _evaluator.Evaluate(rideId, Positions(t0), _route, new CohesionThresholds(), tracker, t0);
+        Assert.NotEqual(CohesionLevel.Red, s0.Level);
+        Assert.False(s0.Riders.Single(r => r.UserId == mia).IsOffRoute);
+
+        var t20 = t0.AddSeconds(20);
+        var s1 = _evaluator.Evaluate(rideId, Positions(t20), _route, new CohesionThresholds(), tracker, t20);
+        Assert.NotEqual(CohesionLevel.Red, s1.Level);
+        Assert.False(s1.Riders.Single(r => r.UserId == mia).IsOffRoute);
+
+        var t31 = t0.AddSeconds(31);
+        var s2 = _evaluator.Evaluate(rideId, Positions(t31), _route, new CohesionThresholds(), tracker, t31);
+        Assert.Equal(CohesionLevel.Red, s2.Level);
+        var miaStatus = s2.Riders.Single(r => r.UserId == mia);
+        Assert.True(miaStatus.IsOffRoute);
+        Assert.True(miaStatus.IsSeparated);
+        Assert.Equal("off_route", miaStatus.SeparationReason);
+    }
+
+    [Fact]
+    public void SplitPack_RejoinsWithin250m_TransitionsRedToGreenAndEmitsBecameJoined()
+    {
+        var tracker = new CohesionStateTracker();
+        var rideId = Guid.NewGuid();
+        var t0 = new DateTime(2026, 12, 6, 12, 15, 0, DateTimeKind.Utc);
+        var lead = Guid.NewGuid();
+        var sweep = Guid.NewGuid();
+
+        List<RiderPosition> SplitPositions(DateTime t) =>
+        [
+            Rider(lead, "Lead", RideRole.Leader, 45.4120, -75.7000, t),
+            Rider(sweep, "Sweep", RideRole.Sweep, 45.4050, -75.7000, t),
+        ];
+
+        _evaluator.Evaluate(rideId, SplitPositions(t0), _route, new CohesionThresholds(), tracker, t0);
+        var t1 = t0.AddSeconds(46);
+        var s1 = _evaluator.Evaluate(rideId, SplitPositions(t1), _route, new CohesionThresholds(), tracker, t1);
+        Assert.Equal(CohesionLevel.Red, s1.Level);
+
+        var (becameSplit, becameJoined1, _) = tracker.UpdateFromSnapshot(s1);
+        Assert.True(becameSplit);
+        Assert.False(becameJoined1);
+
+        var t2 = t0.AddSeconds(60);
+        var rejoinedPositions = new List<RiderPosition>
+        {
+            Rider(lead, "Lead", RideRole.Leader, 45.4120, -75.7000, t2),
+            Rider(sweep, "Sweep", RideRole.Sweep, 45.4110, -75.7000, t2),
+        };
+        var s2 = _evaluator.Evaluate(rideId, rejoinedPositions, _route, new CohesionThresholds(), tracker, t2);
+        Assert.Equal(CohesionLevel.Green, s2.Level);
+
+        var (becameSplit2, becameJoined2, _) = tracker.UpdateFromSnapshot(s2);
+        Assert.False(becameSplit2);
+        Assert.True(becameJoined2);
+    }
+
+    [Fact]
+    public void WaveCooldownTracker_Enforces30SecondPerRecipientCooldown()
+    {
+        var tracker = new WaveCooldownTracker();
+        var rideId = Guid.NewGuid();
+        var sender = Guid.NewGuid();
+        var mia = Guid.NewGuid();
+        var alex = Guid.NewGuid();
+        var t0 = new DateTime(2026, 12, 6, 12, 20, 0, DateTimeKind.Utc);
+
+        var first = tracker.TrySend(rideId, sender, mia, t0);
+        Assert.True(first.Accepted);
+        Assert.Equal(0, first.CooldownRemainingSeconds);
+
+        var tooSoon = tracker.TrySend(rideId, sender, mia, t0.AddSeconds(10));
+        Assert.False(tooSoon.Accepted);
+        Assert.Equal(20, tooSoon.CooldownRemainingSeconds);
+
+        var differentTarget = tracker.TrySend(rideId, sender, alex, t0.AddSeconds(10));
+        Assert.True(differentTarget.Accepted);
+        Assert.Equal(0, differentTarget.CooldownRemainingSeconds);
+
+        var afterCooldown = tracker.TrySend(rideId, sender, mia, t0.AddSeconds(30));
+        Assert.True(afterCooldown.Accepted);
+        Assert.Equal(0, afterCooldown.CooldownRemainingSeconds);
+
+        tracker.ClearRide(rideId);
+        var afterClear = tracker.TrySend(rideId, sender, mia, t0.AddSeconds(31));
+        Assert.True(afterClear.Accepted);
+        Assert.Equal(0, afterClear.CooldownRemainingSeconds);
     }
 }

@@ -30,6 +30,8 @@ class RideRealtimeService extends ChangeNotifier {
     cohesion = null;
     lastWave = null;
     lastLeftMemberName = null;
+    lastEmergency = null;
+    lastRegroup = null;
     riders.clear();
     alerts.clear();
 
@@ -85,6 +87,38 @@ class RideRealtimeService extends ChangeNotifier {
         cooldown: const Duration(seconds: 5),
       );
       notifyListeners();
+    });
+
+    hub.on('EmergencyAcknowledged', (args) {
+      if (args == null || args.isEmpty) return;
+      final map = _asMap(args[0]);
+      if (map != null && lastEmergency != null) {
+        final emId = map['emergencyId']?.toString();
+        final currentId = lastEmergency!['emergencyId']?.toString();
+        if (emId == null || currentId == null || emId == currentId) {
+          lastEmergency = {
+            ...lastEmergency!,
+            'acknowledgedByName': map['acknowledgedByName'],
+            'acknowledgedAt': map['acknowledgedAt'],
+          };
+          notifyListeners();
+        }
+      }
+    });
+
+    hub.on('EmergencyResolved', (args) {
+      if (args == null || args.isEmpty) {
+        lastEmergency = null;
+        notifyListeners();
+        return;
+      }
+      final map = _asMap(args[0]);
+      final emId = map?['emergencyId']?.toString();
+      final currentId = lastEmergency?['emergencyId']?.toString();
+      if (emId == null || currentId == null || emId == currentId) {
+        lastEmergency = null;
+        notifyListeners();
+      }
     });
 
     hub.on('FuelStatus', (args) {
@@ -240,6 +274,20 @@ class RideRealtimeService extends ChangeNotifier {
       rideId,
       {'type': type, 'lat': lat, 'lng': lng, 'notes': notes}
     ]);
+  }
+
+  Future<void> acknowledgeEmergency(String emergencyId) async {
+    final hub = _hub;
+    final rideId = _rideId;
+    if (hub == null || rideId == null) return;
+    await hub.invoke('AcknowledgeEmergency', args: [rideId, emergencyId]);
+  }
+
+  Future<void> resolveEmergency(String emergencyId) async {
+    final hub = _hub;
+    final rideId = _rideId;
+    if (hub == null || rideId == null) return;
+    await hub.invoke('ResolveEmergency', args: [rideId, emergencyId]);
   }
 
   Future<RejoinTarget?> requestRejoin(String target) async {

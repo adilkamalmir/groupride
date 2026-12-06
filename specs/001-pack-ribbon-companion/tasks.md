@@ -241,3 +241,21 @@ Task: "T031 [P] [US4] Build collapsible RideProgressSheet in apps/mobile/lib/wid
 - `[US1]`–`[US6]` map directly to User Stories 1–6 in `specs/001-pack-ribbon-companion/spec.md`.
 - Every constrained field from `data-model.md` is explicitly cited in its implementing task rather than duplicated inline.
 - Validate each phase checkpoint before proceeding so every increment remains runnable and testable.
+
+
+---
+
+## Phase 10: Convergence
+
+- [X] T045 Make `RecipientsJson` column migration idempotent (`ADD COLUMN IF NOT EXISTS` / `DROP COLUMN IF EXISTS`) in `src/GroupRide.Infrastructure/Data/Migrations/20261206051221_PackRibbonCompanion.cs` and verify `dotnet run --project src/GroupRide.Api` starts cleanly against the existing PostgreSQL database per T007 / plan: PostgreSQL EF Core migration (contradicts)
+- [X] T046 Wire `EmergencyAcknowledged` and `EmergencyResolved` listeners plus `acknowledgeEmergency` and `resolveEmergency` methods in `apps/mobile/lib/services/ride_realtime_service.dart`, and add Acknowledge and Resolve buttons to the active emergency banner in `apps/mobile/lib/screens/live_ride_screen.dart` per T039 / US6/AC1 (partial)
+- [X] T047 Add xUnit unit tests covering lateral off-route deviation (>150 m for >=30 s), Red-to-Green rejoin transition (`BecameJoined`), and 30-second per-recipient `WaveCooldownTracker` throttling in `tests/GroupRide.Cohesion.Tests/PackCohesionEvaluatorTests.cs` per T041 / FR-004 / FR-005 / FR-020 (partial)
+- [X] T048 Wire `fallbackUrl: osmFallbackUrl` on `TileLayer` in `apps/mobile/lib/widgets/app_map_style.dart` so OpenStreetMap fallback tiles load if CartoDB tiles fail per T015 / FR-003 (partial)
+- [X] T049 Fix null-forgiving operator precedence `(await LoadRide(db, id))!` on lines 239, 283, and 284 of `src/GroupRide.Api/Endpoints/RideEndpoints.cs` to clear all `CS8604` build warnings per T024 / plan: GroupRide.Api build cleanliness (partial)
+
+---
+
+## Phase 11: Convergence
+
+- [X] T050 Remove the two duplicate `_ensureConsentAccepted()` methods from `_CountdownCard` and `_InfoRow` in `apps/mobile/lib/screens/ride_lobby_screen.dart` so all `undefined_identifier` (`mounted`/`context`) compile errors are resolved per T028 / FR-013 / plan: Flutter iOS/Android build (contradicts)
+- [X] T051 Remove the duplicate `_StopDraft` class declaration (lines 29–36) in `apps/mobile/lib/screens/create_ride_screen.dart` and verify full `flutter analyze` (0 errors, 0 warnings), `flutter test`, and iOS simulator compilation succeed per T027 / FR-001 / plan: Flutter iOS/Android build (contradicts)

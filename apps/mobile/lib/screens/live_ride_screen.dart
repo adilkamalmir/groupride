@@ -350,11 +350,96 @@ class _LiveRideScreenState extends State<LiveRideScreen> {
                         'Offline — buffering location ($bufCount queued)',
                   ),
                 if (rt.lastEmergency != null)
-                  _AlertBanner(
-                    color: const Color(0xFFDC2626),
-                    icon: Icons.warning_amber_rounded,
-                    text:
-                        '${rt.lastEmergency!['displayName']} needs help (${rt.lastEmergency!['type']})',
+                  Builder(
+                    builder: (context) {
+                      final em = rt.lastEmergency!;
+                      final emergencyId = em['emergencyId']?.toString() ?? '';
+                      final ackBy = em['acknowledgedByName']?.toString();
+                      final msg = ackBy == null
+                          ? '${em['displayName']} needs help (${em['type']})'
+                          : '${em['displayName']} needs help (${em['type']}) · Ack by $ackBy';
+                      return _AlertBanner(
+                        color: const Color(0xFFDC2626),
+                        icon: Icons.warning_amber_rounded,
+                        text: msg,
+                        trailing: emergencyId.isEmpty
+                            ? null
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (ackBy == null)
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      onPressed: () async {
+                                        try {
+                                          await rt.acknowledgeEmergency(
+                                            emergencyId,
+                                          );
+                                        } catch (e) {
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Acknowledge failed: $e',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      child: const Text(
+                                        'Ack',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: () async {
+                                      try {
+                                        await rt.resolveEmergency(emergencyId);
+                                      } catch (e) {
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text('Resolve failed: $e'),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    child: const Text(
+                                      'Resolve',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      );
+                    },
                   ),
                 if (isLeader && rt.lastRegroup != null)
                   _AlertBanner(
@@ -396,12 +481,14 @@ class _AlertBanner extends StatelessWidget {
     required this.color,
     required this.icon,
     required this.text,
+    this.trailing,
     this.onDismiss,
   });
 
   final Color color;
   final IconData icon;
   final String text;
+  final Widget? trailing;
   final VoidCallback? onDismiss;
 
   @override
@@ -430,6 +517,10 @@ class _AlertBanner extends StatelessWidget {
               ),
             ),
           ),
+          if (trailing != null) ...[
+            const SizedBox(width: 4),
+            trailing!,
+          ],
           if (onDismiss != null)
             GestureDetector(
               onTap: onDismiss,

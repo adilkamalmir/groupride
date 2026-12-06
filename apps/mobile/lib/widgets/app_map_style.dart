@@ -36,6 +36,7 @@ class AppMapStyle {
 
   static TileLayer tileLayer() => TileLayer(
         urlTemplate: tileUrl,
+        fallbackUrl: osmFallbackUrl,
         userAgentPackageName: userAgent,
         maxNativeZoom: 19,
       );

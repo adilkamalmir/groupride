@@ -236,7 +236,7 @@ public static class RideEndpoints
             }
 
             await db.SaveChangesAsync();
-            return Results.Ok(MapRide(await LoadRide(db, id)!));
+            return Results.Ok(MapRide((await LoadRide(db, id))!));
         });
 
         g.MapDelete("/{id:guid}", async (Guid id, ClaimsPrincipal principal, AppDbContext db) =>
@@ -280,8 +280,9 @@ public static class RideEndpoints
 
             target.Role = role;
             await db.SaveChangesAsync();
-            await hub.Clients.Group($"ride:{id}").SendAsync("RideStateChanged", MapRide(await LoadRide(db, id)!));
-            return Results.Ok(MapRide(await LoadRide(db, id)!));
+            var updated = (await LoadRide(db, id))!;
+            await hub.Clients.Group($"ride:{id}").SendAsync("RideStateChanged", MapRide(updated));
+            return Results.Ok(MapRide(updated));
         });
 
         g.MapPost("/{id:guid}/start", async (Guid id, ClaimsPrincipal principal, AppDbContext db, IHubContext<RideHub> hub) =>

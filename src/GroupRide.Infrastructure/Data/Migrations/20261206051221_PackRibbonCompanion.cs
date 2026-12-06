@@ -107,11 +107,7 @@ namespace GroupRide.Infrastructure.Data.Migrations
                 type: "timestamp with time zone",
                 nullable: true);
 
-            migrationBuilder.AddColumn<string>(
-                name: "RecipientsJson",
-                table: "Alerts",
-                type: "text",
-                nullable: true);
+            migrationBuilder.Sql(@"ALTER TABLE ""Alerts"" ADD COLUMN IF NOT EXISTS ""RecipientsJson"" text;");
         }
 
         /// <inheritdoc />
@@ -161,9 +157,7 @@ namespace GroupRide.Infrastructure.Data.Migrations
                 name: "PausedAt",
                 table: "RideMembers");
 
-            migrationBuilder.DropColumn(
-                name: "RecipientsJson",
-                table: "Alerts");
+            migrationBuilder.Sql(@"ALTER TABLE ""Alerts"" DROP COLUMN IF EXISTS ""RecipientsJson"";");
 
             migrationBuilder.AlterColumn<string>(
                 name: "DestinationName",

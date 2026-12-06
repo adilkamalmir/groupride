@@ -26,15 +26,6 @@ class _StopDraft {
   void dispose() => controller.dispose();
 }
 
-class _StopDraft {
-  _StopDraft({this.kind = 'fuel'});
-  final controller = TextEditingController();
-  GeocodedPlace? place;
-  String kind;
-
-  void dispose() => controller.dispose();
-}
-
 class CreateRideScreen extends StatefulWidget {
   const CreateRideScreen({super.key});
 
